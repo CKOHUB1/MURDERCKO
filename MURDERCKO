@@ -3755,13 +3755,13 @@ do
     })
 
 
-    -- Moverse sin esperar el freeze del juego (~4.5s) + flotando
+    -- Moverse sin esperar el freeze del juego (~4.5s) + flotando (SIN boost de velocidad)
     do
         local unlockOn = false
         local unlockConn = nil
         local unlockConn2 = nil
-        local unlockSpeed = 16
         local moveAtt, moveLv = nil, nil
+        local savedWalkSpeed = nil
 
         local function clearMover()
             if moveLv then pcall(function() moveLv:Destroy() end) moveLv = nil end
@@ -3782,7 +3782,7 @@ do
             lv.RelativeTo = Enum.ActuatorRelativeTo.World
             lv.VelocityConstraintMode = Enum.VelocityConstraintMode.Vector
             lv.ForceLimitsEnabled = true
-            lv.MaxForce = 1e6
+            lv.MaxForce = 0
             lv.VectorVelocity = Vector3.zero
             lv.Parent = hrp
             moveAtt, moveLv = att, lv
@@ -3810,6 +3810,33 @@ do
             return Vector3.zero
         end
 
+        local function isLockedOrFloating(hum, hrp)
+            if hrp.Anchored then return true end
+            if hum.PlatformStand then return true end
+            local st
+            pcall(function() st = hum:GetState() end)
+            if st == Enum.HumanoidStateType.Physics
+                or st == Enum.HumanoidStateType.PlatformStanding
+                or st == Enum.HumanoidStateType.Seated
+                or st == Enum.HumanoidStateType.Ragdoll then
+                return true
+            end
+            -- freeze tipico: WalkSpeed 0 o casi
+            if (hum.WalkSpeed or 0) <= 0.5 then return true end
+            -- en aire sin control normal
+            local fm = hum.FloorMaterial
+            if fm == Enum.Material.Air or fm == nil then
+                local md = hum.MoveDirection
+                -- si hay input pero casi no se mueve horizontalmente
+                if md and md.Magnitude > 0.1 then
+                    local v = hrp.AssemblyLinearVelocity
+                    local horiz = Vector3.new(v.X, 0, v.Z).Magnitude
+                    if horiz < 1.5 then return true end
+                end
+            end
+            return false
+        end
+
         local function forceMove()
             local char = player.Character
             if not char then return end
@@ -3822,12 +3849,37 @@ do
                 return
             end
 
-            -- desbloquear, sin subir velocidad artificial
+            -- recordar walkspeed real (no lo subimos)
+            if savedWalkSpeed == nil and hum.WalkSpeed and hum.WalkSpeed > 0.5 then
+                savedWalkSpeed = hum.WalkSpeed
+            end
+
+            local locked = isLockedOrFloating(hum, hrp)
+
+            -- solo desbloquear flags, SIN tocar WalkSpeed hacia arriba
             pcall(function()
-                hum.PlatformStand = false
-                hum.Sit = false
+                if hum.PlatformStand then hum.PlatformStand = false end
+                if hum.Sit then hum.Sit = false end
                 if hrp.Anchored then hrp.Anchored = false end
             end)
+
+            -- si el juego te puso WalkSpeed 0, restaura el guardado (no boost)
+            pcall(function()
+                if hum.WalkSpeed <= 0.5 and savedWalkSpeed and savedWalkSpeed > 0.5 then
+                    hum.WalkSpeed = savedWalkSpeed
+                end
+            end)
+
+            if not locked then
+                -- en suelo con control normal: no empujar (evita velocidad doble)
+                if moveLv and moveLv.Parent then
+                    pcall(function()
+                        moveLv.MaxForce = 0
+                        moveLv.VectorVelocity = Vector3.zero
+                    end)
+                end
+                return
+            end
 
             local st
             pcall(function() st = hum:GetState() end)
@@ -3835,20 +3887,19 @@ do
                 if st == Enum.HumanoidStateType.Physics
                     or st == Enum.HumanoidStateType.Seated
                     or st == Enum.HumanoidStateType.PlatformStanding
-                    or st == Enum.HumanoidStateType.Ragdoll
-                    or st == Enum.HumanoidStateType.FallingDown then
+                    or st == Enum.HumanoidStateType.Ragdoll then
                     hum:ChangeState(Enum.HumanoidStateType.Freefall)
                 end
             end)
 
             local cam = workspace.CurrentCamera
             local flat = readInputDir(hum, cam)
-            local speed = unlockSpeed
-            pcall(function()
-                if hum.WalkSpeed and hum.WalkSpeed > 0 then
-                    speed = hum.WalkSpeed
-                end
-            end)
+            local speed = savedWalkSpeed or 16
+            if hum.WalkSpeed and hum.WalkSpeed > 0.5 then
+                speed = hum.WalkSpeed
+            end
+            -- nunca forzar más que el walkspeed actual/guardado
+            speed = math.min(speed, savedWalkSpeed or speed)
 
             if flat.Magnitude > 0.05 then
                 flat = flat.Unit * speed
@@ -3859,18 +3910,13 @@ do
                 pcall(function()
                     local lv = ensureMover(hrp)
                     lv.VectorVelocity = Vector3.new(flat.X, vy, flat.Z)
-                    lv.MaxForce = 1e6
-                end)
-                pcall(function()
-                    local pos = hrp.Position
-                    hrp.CFrame = CFrame.new(pos + Vector3.new(flat.X, 0, flat.Z) * 0.03) * (hrp.CFrame - hrp.CFrame.Position)
+                    lv.MaxForce = 50000
                 end)
             else
                 if moveLv and moveLv.Parent then
                     pcall(function()
-                        local vy = hrp.AssemblyLinearVelocity.Y
-                        moveLv.VectorVelocity = Vector3.new(0, vy, 0)
                         moveLv.MaxForce = 0
+                        moveLv.VectorVelocity = Vector3.zero
                     end)
                 end
             end
@@ -3890,16 +3936,26 @@ do
             if unlockConn then pcall(function() unlockConn:Disconnect() end) unlockConn = nil end
             if unlockConn2 then pcall(function() unlockConn2:Disconnect() end) unlockConn2 = nil end
             clearMover()
+            -- restaurar walkspeed si lo teníamos
+            pcall(function()
+                local char = player.Character
+                local hum = char and char:FindFirstChildOfClass("Humanoid")
+                if hum and savedWalkSpeed and savedWalkSpeed > 0.5 then
+                    hum.WalkSpeed = savedWalkSpeed
+                end
+            end)
+            savedWalkSpeed = nil
         end
 
         Movimiento:Section({ Title = "moverse ya", Icon = "person-standing" })
         Movimiento:Toggle({
             Title = "sin espera / flotando",
-            Desc = "Mover en countdown y mientras flotas (sin cambiar velocidad)",
+            Desc = "Solo desbloquea freeze/flotación, sin subir velocidad",
             Default = false,
             Callback = function(v)
                 unlockOn = v and true or false
                 if unlockOn then
+                    savedWalkSpeed = nil
                     startUnlock()
                     forceMove()
                 else
@@ -3909,7 +3965,7 @@ do
         })
         Movimiento:Paragraph({
             Title = "nota",
-            Desc = "Solo desbloquea el freeze/flotación. La velocidad queda la normal del juego (o la de speed si la tienes activa).",
+            Desc = "No aumenta walkspeed. Solo te deja mover si el juego te congela o te deja flotando.",
         })
     end
 
