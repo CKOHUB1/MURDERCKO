@@ -3768,7 +3768,7 @@ do
             local hrp = char:FindFirstChild("HumanoidRootPart")
             if not hum or not hrp then return end
 
-            -- quitar bloqueos típicos del countdown
+            -- quitar bloqueos típicos del countdown / float
             pcall(function()
                 if hum.PlatformStand then hum.PlatformStand = false end
             end)
@@ -3793,15 +3793,60 @@ do
             pcall(function()
                 if hrp.Anchored then hrp.Anchored = false end
             end)
-            -- estados que suelen congelar
+
+            local st = nil
+            pcall(function() st = hum:GetState() end)
+
+            -- estados que suelen congelar o dejarte flotando sin control
             pcall(function()
-                local st = hum:GetState()
                 if st == Enum.HumanoidStateType.Physics
                     or st == Enum.HumanoidStateType.Seated
-                    or st == Enum.HumanoidStateType.PlatformStanding then
+                    or st == Enum.HumanoidStateType.PlatformStanding
+                    or st == Enum.HumanoidStateType.Ragdoll
+                    or st == Enum.HumanoidStateType.FallingDown then
                     hum:ChangeState(Enum.HumanoidStateType.Running)
                 end
             end)
+
+            -- si estás en el aire / flotando: mover con WASD/joystick igual
+            local floating = false
+            pcall(function()
+                floating = st == Enum.HumanoidStateType.Freefall
+                    or st == Enum.HumanoidStateType.Flying
+                    or st == Enum.HumanoidStateType.Jumping
+                    or st == Enum.HumanoidStateType.Physics
+                    or (hrp.AssemblyLinearVelocity.Y > 1.5 or hrp.AssemblyLinearVelocity.Y < -1.5)
+                    or not hum.FloorMaterial
+                    or hum.FloorMaterial == Enum.Material.Air
+            end)
+
+            if floating then
+                local move = hum.MoveDirection
+                local cam = workspace.CurrentCamera
+                if (not move or move.Magnitude < 0.05) and cam and not UserInputService:GetFocusedTextBox() then
+                    local look = cam.CFrame.LookVector
+                    local right = cam.CFrame.RightVector
+                    local f, s = 0, 0
+                    if UserInputService:IsKeyDown(Enum.KeyCode.W) then f += 1 end
+                    if UserInputService:IsKeyDown(Enum.KeyCode.S) then f -= 1 end
+                    if UserInputService:IsKeyDown(Enum.KeyCode.D) then s += 1 end
+                    if UserInputService:IsKeyDown(Enum.KeyCode.A) then s -= 1 end
+                    local dir = Vector3.new(look.X, 0, look.Z) * f + Vector3.new(right.X, 0, right.Z) * s
+                    if dir.Magnitude > 0.05 then
+                        move = dir.Unit
+                    end
+                end
+                if move and move.Magnitude > 0.05 then
+                    local flat = Vector3.new(move.X, 0, move.Z)
+                    if flat.Magnitude > 0.05 then
+                        flat = flat.Unit * unlockSpeed
+                        local vy = hrp.AssemblyLinearVelocity.Y
+                        pcall(function()
+                            hrp.AssemblyLinearVelocity = Vector3.new(flat.X, vy, flat.Z)
+                        end)
+                    end
+                end
+            end
         end
 
         local function startUnlock()
@@ -3824,7 +3869,7 @@ do
         Movimiento:Section({ Title = "moverse ya", Icon = "person-standing" })
         Movimiento:Toggle({
             Title = "sin espera 4.5s",
-            Desc = "Te deja mover en el freeze del inicio de ronda (cliente)",
+            Desc = "Mueve en el freeze de ronda y también si estás flotando",
             Default = false,
             Callback = function(v)
                 unlockOn = v and true or false
@@ -3845,7 +3890,7 @@ do
         })
         Movimiento:Paragraph({
             Title = "nota",
-            Desc = "Actívalo antes de que empiece la ronda. Solo afecta a tu cliente; si el server te retiene, puede fallar.",
+            Desc = "Actívalo para no esperar el freeze y para controlarte si quedas flotando. Es cliente; el server puede limitar.",
         })
     end
 
