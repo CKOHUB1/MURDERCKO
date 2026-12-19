@@ -3760,7 +3760,7 @@ do
         local unlockOn = false
         local unlockConn = nil
         local unlockConn2 = nil
-        local unlockSpeed = 20
+        local unlockSpeed = 16
         local moveAtt, moveLv = nil, nil
 
         local function clearMover()
@@ -3805,7 +3805,6 @@ do
             if UserInputService:IsKeyDown(Enum.KeyCode.S) then f -= 1 end
             if UserInputService:IsKeyDown(Enum.KeyCode.D) then s += 1 end
             if UserInputService:IsKeyDown(Enum.KeyCode.A) then s -= 1 end
-            -- touch pad: MoveDirection ya cubre joystick en la mayoría de ejecutores
             local dir = Vector3.new(look.X, 0, look.Z) * f + Vector3.new(right.X, 0, right.Z) * s
             if dir.Magnitude > 0.05 then return dir end
             return Vector3.zero
@@ -3818,19 +3817,16 @@ do
             local hrp = char:FindFirstChild("HumanoidRootPart")
             if not hum or not hrp or hum.Health <= 0 then return end
 
-            -- no pelear con fly real
             if flyEnabled or flyWanted then
                 clearMover()
                 return
             end
 
+            -- desbloquear, sin subir velocidad artificial
             pcall(function()
                 hum.PlatformStand = false
                 hum.Sit = false
                 if hrp.Anchored then hrp.Anchored = false end
-                hum.WalkSpeed = math.max(hum.WalkSpeed, unlockSpeed)
-                if hum.JumpPower ~= nil then hum.JumpPower = math.max(hum.JumpPower, 50) end
-                if hum.JumpHeight ~= nil then hum.JumpHeight = math.max(hum.JumpHeight, 7.2) end
             end)
 
             local st
@@ -3847,32 +3843,29 @@ do
 
             local cam = workspace.CurrentCamera
             local flat = readInputDir(hum, cam)
-            local floating = true
-            -- siempre permitir control aéreo durante el unlock (countdown / float)
+            local speed = unlockSpeed
             pcall(function()
-                floating = true
+                if hum.WalkSpeed and hum.WalkSpeed > 0 then
+                    speed = hum.WalkSpeed
+                end
             end)
 
             if flat.Magnitude > 0.05 then
-                flat = flat.Unit * unlockSpeed
+                flat = flat.Unit * speed
                 local vy = hrp.AssemblyLinearVelocity.Y
-                -- 1) velocity directa
                 pcall(function()
                     hrp.AssemblyLinearVelocity = Vector3.new(flat.X, vy, flat.Z)
                 end)
-                -- 2) LinearVelocity constraint (más fuerte en float)
                 pcall(function()
                     local lv = ensureMover(hrp)
                     lv.VectorVelocity = Vector3.new(flat.X, vy, flat.Z)
                     lv.MaxForce = 1e6
                 end)
-                -- 3) empujón suave por CFrame si sigue sin avanzar
                 pcall(function()
                     local pos = hrp.Position
                     hrp.CFrame = CFrame.new(pos + Vector3.new(flat.X, 0, flat.Z) * 0.03) * (hrp.CFrame - hrp.CFrame.Position)
                 end)
             else
-                -- sin input: no fuerces XY a 0 (deja física), solo limpia constraint force alta
                 if moveLv and moveLv.Parent then
                     pcall(function()
                         local vy = hrp.AssemblyLinearVelocity.Y
@@ -3902,7 +3895,7 @@ do
         Movimiento:Section({ Title = "moverse ya", Icon = "person-standing" })
         Movimiento:Toggle({
             Title = "sin espera / flotando",
-            Desc = "Mover en countdown y mientras flotas (cliente)",
+            Desc = "Mover en countdown y mientras flotas (sin cambiar velocidad)",
             Default = false,
             Callback = function(v)
                 unlockOn = v and true or false
@@ -3914,24 +3907,9 @@ do
                 end
             end
         })
-        Movimiento:Slider({
-            Title = "velocidad (1-60)",
-            Value = { Min = 1, Max = 60, Default = 20 },
-            Callback = function(v)
-                unlockSpeed = math.clamp(tonumber(v) or 20, 1, 60)
-                -- si speed del hub está off, aplica igual al humanoid
-                pcall(function()
-                    local char = player.Character
-                    local hum = char and char:FindFirstChildOfClass("Humanoid")
-                    if hum and unlockOn and not (flyEnabled or flyWanted) then
-                        hum.WalkSpeed = unlockSpeed
-                    end
-                end)
-            end
-        })
         Movimiento:Paragraph({
             Title = "nota",
-            Desc = "Actívalo en el 4..3..2..1. Usa el slider 1-60. Si el server te congela del todo, puede no funcionar al 100%.",
+            Desc = "Solo desbloquea el freeze/flotación. La velocidad queda la normal del juego (o la de speed si la tienes activa).",
         })
     end
 
